@@ -1,12 +1,10 @@
-# End-to-end GraphDECO 3D Gaussian Splatting
-
-This project turns images plus calibrated pinhole cameras into a trained 3D Gaussian Splatting model and renders it from dataset or arbitrary camera views. Training and rasterization use the official [GraphDECO implementation](https://github.com/graphdeco-inria/gaussian-splatting), vendored under `third_party/gaussian-splatting`.
 
 ## Requirements
 
 - Linux with an NVIDIA CUDA GPU (GraphDECO's rasterizer is CUDA-only)
 - A CUDA-compatible PyTorch installation and CUDA compiler
 - Python 3.10+
+- I tested this on a GPU with a CUDA 13.0 driver.
 
 The repository uses `uv`. The basic CPU-side environment is enough to validate
 manifests and prepare datasets:
@@ -31,26 +29,31 @@ Create `cameras.json`; see `examples/cameras.example.json`. Paths are relative t
 
 ## 2. Prepare and train
 
-```bash
-gs-pipeline prepare --manifest /data/scene/cameras.json --output /data/scene/graphdeco
-gs-pipeline train --data /data/scene/graphdeco --output /models/scene --iterations 30000 --eval
-```
+The repo comes in with two ScanNet++ scenes for now. The scenes contain a folder of images, as well as a `transforms_undistorted.json` file of camera matrices and information. 
 
-The preparer validates images, intrinsics, rotations, and splits; writes a COLMAP text model; and creates a deterministic 100k-point seed cloud. If an SfM point cloud is available, replacing `sparse/0/points3D.ply` before training usually improves convergence. Extra GraphDECO flags can follow `--`, for example `gs-pipeline train ... -- --resolution 2`.
-
+To run the 3DGS pipeline, run the `run_3dgs.sh` script while on a GPU runtime. It will guide you through the required data preprocessing that is necessary for the GraphDECO 3DGS to run. 
 ## 3. Render
 
-Render held-out or training cameras:
-
-```bash
-gs-pipeline render --model /models/scene --split test
+To render a view, run the command
 ```
-
-Render any calibrated view using `examples/view.example.json` as the schema:
-
-```bash
-gs-pipeline render-view --model /models/scene --camera /data/new_view.json --output /data/render.png
+uv run gs-pipeline render-view \
+  --model MODEL_PATH \
+  --camera /path/to/novel-view.json \
+  --output /path/to/novel-view.png
 ```
+The `novel-view.json` is a `json` file similar to the `cameras.json` file, except it is for one single image. It should be in the structure:
+
+```
+{
+  "pose_convention": "camera_to_world",
+  "width": 1752,
+  "height": 1168,
+  "K": (a 3x3 intrinsic matrix),
+  "transform": (a 4x4 extrinsic matrix)
+}
+```
+While GraphDECO can handle any pose convention, the ScanNet pose data uses the `camera_to_world` convention. A good benchmark is to reuse the information from a particular test image to check performance.
+
 
 ## 4. Prepare semantic distillation targets
 
