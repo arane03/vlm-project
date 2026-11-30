@@ -5,7 +5,7 @@ set -euo pipefail
 read -r -p "Enter the scene name: " SCENE
 
 SCENE_DIR="dataset/${SCENE}"
-CAMERA_FILE="${SCENE_DIR}/camera.json"
+CAMERA_FILE="${SCENE_DIR}/cameras.json"
 PREPARED_DIR="${SCENE_DIR}/prepared"
 
 if [[ ! -d "$SCENE_DIR" ]]; then
@@ -14,13 +14,15 @@ if [[ ! -d "$SCENE_DIR" ]]; then
 fi
 
 if [[ ! -f "$CAMERA_FILE" ]]; then
-    ./convert_to_format.sh "$SCENE_DIR"
+    ./scripts/convert_to_format.sh "$SCENE_DIR"
 else
-    echo "A camera.json file already exists. Moving on."
+    echo "A cameras.json file already exists. Moving on."
 fi
 
 if [[ ! -d "$PREPARED_DIR" ]]; then
-    prepare "$SCENE_DIR"
+    uv run gs-pipeline prepare \
+    --manifest "$CAMERA_FILE" \
+    --output "$PREPARED_DIR"
 else
     echo "A prepared folder already exists. Moving on."
 fi

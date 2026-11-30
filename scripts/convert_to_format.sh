@@ -1,6 +1,6 @@
 #!/bin/bash
-read -rp "Scene to Process (id): " scene_id
-export SCENE_DIR="$(pwd)/dataset/${scene_id}"
+
+export SCENE_DIR="$1"
 uv run python - <<'PY'
 import json
 import os
