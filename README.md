@@ -127,6 +127,45 @@ renders and mask chunking reduce memory use without changing the sampled view
 set. The latest semantic checkpoint is `semantic_features.pt`; false-color
 embedding previews are saved once per epoch.
 
+Select Gaussian indices for both the movable object and its reference object:
+
+```bash
+gs-pipeline semantic-select \
+  --semantics /models/scene-semantics/semantic_features.pt \
+  --vae /data/scene/semantic-vae/clip_vae.pt \
+  --prompt "Move the chair toward the table." \
+  --threshold 0.55 \
+  --output /models/scene-semantics/chair-table-selection.pt
+```
+
+For each object query, this decodes every Gaussian's semantic latent into the
+full CLIP space and computes
+`sigmoid(e_gaussian @ e_object - max_i(e_gaussian @ e_canonical_i))`, where the
+canonical words are `object`, `thing`, `stuff`, and `item`. Embeddings are
+unit-normalized before scoring. The output checkpoint stores the selected
+Gaussian indices and their scores separately for every `--object` argument.
+For a constrained `--prompt`, the first saved object is the movement target and
+the second is its spatial reference. Repeated `--object` arguments remain
+available when selection is used without an instruction.
+
+Apply the prompt relation as a rigid translation to the target Gaussians and
+write a new point-cloud PLY:
+
+```bash
+gs-pipeline semantic-move \
+  --point-cloud /models/scene/point_cloud/iteration_30000/point_cloud.ply \
+  --selection /models/scene-semantics/chair-table-selection.pt \
+  --up-axis z \
+  --output /models/edited-chair/point_cloud/iteration_30000/point_cloud.ply
+```
+
+Object centroids are weighted by their saved semantic relationship scores.
+`toward` moves the target to the midpoint, `away_from` doubles its radial
+distance from the reference, and `on_top` places it directly above the
+reference at the original centroid separation. Only target Gaussian positions
+change; all other PLY properties remain unchanged. The command refuses to
+overwrite the source or an existing output file.
+
 The novel-view path supports per-axis focal lengths and off-center principal points. Use `--white-background` if the model was trained with that GraphDECO option.
 
 ## Outputs

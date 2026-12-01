@@ -5,10 +5,13 @@ import numpy as np
 from PIL import Image
 
 from gs_pipeline.cameras import load_manifest, rotation_to_quaternion
+from gs_pipeline.instruction_parser import InstructionParseError, parse_movement_instruction
 from gs_pipeline.prepare import prepare_dataset
 from gs_pipeline.semantic_prepare import dataset_images, filter_masks, find_iteration, masked_crops, unpack_masks
+from gs_pipeline.semantic_select import select_from_text_embeddings, target_vs_canonical_scores
 from gs_pipeline.semantic_vae import ClipVAE, load_cached_embeddings, load_vae, train_vae
 from gs_pipeline.semantic_loss import embedding_distillation_loss
+from gs_pipeline.semantic_move import ObjectSelection, move_point_cloud, move_selected_gaussians, relation_translation, weighted_centroid
 from gs_pipeline.semantic_train import uniform_sample_views
 
 
@@ -139,3 +142,136 @@ def test_uniform_view_sample_is_distinct_and_reproducible():
     second = uniform_sample_views(views, 50, seed=7)
     assert first == second
     assert len(first) == len(set(first)) == 50
+
+
+def test_parse_constrained_movement_instruction():
+    parsed = parse_movement_instruction("Move the small red chair towards the wooden table.")
+    assert parsed.target == "small red chair"
+    assert parsed.relation == "toward"
+    assert parsed.reference == "wooden table"
+
+
+def test_parse_multiword_direction():
+    parsed = parse_movement_instruction("Move a sofa away from the wall")
+    assert parsed.target == "sofa"
+    assert parsed.relation == "away_from"
+    assert parsed.reference == "wall"
+
+
+def test_parse_rejects_unconstrained_instruction():
+    import pytest
+
+    with pytest.raises(InstructionParseError, match="expected"):
+        parse_movement_instruction("Could you put the chair near the table?")
+
+
+def test_target_vs_canonical_scores_match_formula():
+    import torch
+
+    gaussians = torch.tensor([[1.0, 0.0], [0.0, 1.0]])
+    target = torch.tensor([1.0, 0.0])
+    canonical = torch.tensor([[0.0, 1.0], [-1.0, 0.0]])
+    scores = target_vs_canonical_scores(gaussians, target, canonical)
+    expected = torch.sigmoid(torch.tensor([1.0, -1.0]))
+    torch.testing.assert_close(scores, expected)
+
+
+def test_select_from_text_embeddings_returns_global_indices():
+    import torch
+
+    model = ClipVAE(input_dim=2, latent_dim=2)
+    model.decoder = torch.nn.Identity()
+    semantics = torch.tensor([[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]])
+    objects = torch.tensor([[1.0, 0.0], [0.0, 1.0]])
+    canonical = torch.tensor(
+        [[0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]]
+    )
+    selections = select_from_text_embeddings(
+        semantics,
+        model,
+        ["chair", "table"],
+        objects,
+        canonical,
+        threshold=0.5,
+        batch_size=2,
+    )
+    assert selections[0].indices.tolist() == [0, 2]
+    assert selections[1].indices.tolist() == []
+
+
+def test_weighted_centroid_uses_relationship_scores():
+    import torch
+
+    positions = torch.tensor([[0.0, 0.0, 0.0], [3.0, 0.0, 0.0]])
+    centroid = weighted_centroid(
+        positions,
+        torch.tensor([0, 1]),
+        torch.tensor([1.0, 2.0]),
+    )
+    torch.testing.assert_close(centroid, torch.tensor([2.0, 0.0, 0.0]))
+
+
+def test_relation_translations():
+    import torch
+
+    target = torch.tensor([0.0, 0.0, 0.0])
+    reference = torch.tensor([2.0, 0.0, 0.0])
+    torch.testing.assert_close(
+        relation_translation(target, reference, "toward").destination_centroid,
+        torch.tensor([1.0, 0.0, 0.0]),
+    )
+    torch.testing.assert_close(
+        relation_translation(target, reference, "away_from").destination_centroid,
+        torch.tensor([-2.0, 0.0, 0.0]),
+    )
+    torch.testing.assert_close(
+        relation_translation(target, reference, "on_top").destination_centroid,
+        torch.tensor([2.0, 0.0, 2.0]),
+    )
+
+
+def test_move_selected_gaussians_translates_only_target():
+    import torch
+
+    positions = torch.tensor(
+        [[0.0, 0.0, 0.0], [0.0, 2.0, 0.0], [4.0, 0.0, 0.0]]
+    )
+    target = ObjectSelection("chair", torch.tensor([0, 1]), torch.tensor([1.0, 1.0]))
+    reference = ObjectSelection("table", torch.tensor([2]), torch.tensor([1.0]))
+    moved, result = move_selected_gaussians(positions, target, reference, "toward")
+    torch.testing.assert_close(result.translation, torch.tensor([2.0, -0.5, 0.0]))
+    torch.testing.assert_close(moved[0], torch.tensor([2.0, -0.5, 0.0]))
+    torch.testing.assert_close(moved[1], torch.tensor([2.0, 1.5, 0.0]))
+    torch.testing.assert_close(moved[2], positions[2])
+
+
+def test_move_point_cloud_preserves_non_position_properties(tmp_path: Path):
+    import torch
+    from plyfile import PlyData, PlyElement
+
+    vertices = np.array(
+        [(0.0, 0.0, 0.0, 0.25), (2.0, 0.0, 0.0, 0.75)],
+        dtype=[("x", "f4"), ("y", "f4"), ("z", "f4"), ("opacity", "f4")],
+    )
+    source = tmp_path / "source.ply"
+    output = tmp_path / "moved.ply"
+    selection = tmp_path / "selection.pt"
+    PlyData([PlyElement.describe(vertices, "vertex")]).write(source)
+    torch.save(
+        {
+            "objects": [
+                {"text": "chair", "indices": torch.tensor([0]), "scores": torch.tensor([0.8])},
+                {"text": "table", "indices": torch.tensor([1]), "scores": torch.tensor([0.9])},
+            ],
+            "instruction": {"relation": "toward"},
+        },
+        selection,
+    )
+    move_point_cloud(
+        point_cloud_path=source,
+        selection_path=selection,
+        output_path=output,
+    )
+    moved = PlyData.read(output)["vertex"].data
+    np.testing.assert_allclose(moved["x"], [1.0, 2.0])
+    np.testing.assert_allclose(moved["opacity"], [0.25, 0.75])

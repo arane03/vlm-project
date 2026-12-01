@@ -104,6 +104,28 @@ def main(argv: list[str] | None = None) -> None:
     sem_train.add_argument("--mask-batch-size", type=int, default=8)
     sem_train.add_argument("--loss-reduction", choices=["sum", "mask_mean"], default="mask_mean")
     sem_train.add_argument("--preview-every", type=int, default=1)
+    select = commands.add_parser(
+        "semantic-select",
+        help="select Gaussian indices for one or more CLIP object queries",
+    )
+    select.add_argument("--semantics", required=True)
+    select.add_argument("--vae", required=True)
+    select_input = select.add_mutually_exclusive_group(required=True)
+    select_input.add_argument("--prompt")
+    select_input.add_argument("--object", action="append", dest="objects")
+    select.add_argument("--threshold", type=float, required=True)
+    select.add_argument("--clip-model", default="openai/clip-vit-base-patch32")
+    select.add_argument("--device", default="cuda")
+    select.add_argument("--batch-size", type=int, default=65_536)
+    select.add_argument("--output", required=True)
+    move = commands.add_parser(
+        "semantic-move",
+        help="translate selected Gaussians in a point-cloud PLY",
+    )
+    move.add_argument("--point-cloud", required=True)
+    move.add_argument("--selection", required=True)
+    move.add_argument("--up-axis", choices=["x", "y", "z"], default="z")
+    move.add_argument("--output", required=True)
     args = parser.parse_args(argv)
     if args.command == "prepare":
         result = prepare_dataset(args.manifest, args.output, args.seed_points, args.seed, args.overwrite)
@@ -162,6 +184,72 @@ def main(argv: list[str] | None = None) -> None:
             seed=args.seed,
         )
         print(result)
+    elif args.command == "semantic-select":
+        import torch
+
+        from .instruction_parser import parse_movement_instruction
+        from .semantic_select import CANONICAL_WORDS, select_gaussians_for_objects
+
+        instruction = parse_movement_instruction(args.prompt) if args.prompt else None
+        object_texts = (
+            [instruction.target, instruction.reference]
+            if instruction is not None
+            else args.objects
+        )
+        selections = select_gaussians_for_objects(
+            semantic_path=args.semantics,
+            vae_path=args.vae,
+            object_texts=object_texts,
+            threshold=args.threshold,
+            clip_model=args.clip_model,
+            device_name=args.device,
+            batch_size=args.batch_size,
+        )
+        output = Path(args.output).expanduser().resolve()
+        output.parent.mkdir(parents=True, exist_ok=True)
+        torch.save(
+            {
+                "objects": [
+                    {
+                        "text": selection.object_text,
+                        "indices": selection.indices,
+                        "scores": selection.scores,
+                    }
+                    for selection in selections
+                ],
+                "canonical_words": list(CANONICAL_WORDS),
+                "threshold": args.threshold,
+                "clip_model": args.clip_model,
+                "instruction": (
+                    {
+                        "prompt": args.prompt,
+                        "target": instruction.target,
+                        "relation": instruction.relation,
+                        "reference": instruction.reference,
+                    }
+                    if instruction is not None
+                    else None
+                ),
+            },
+            output,
+        )
+        for selection in selections:
+            print(f"{selection.object_text}: {selection.indices.numel()} Gaussians")
+        print(output)
+    elif args.command == "semantic-move":
+        from .semantic_move import move_point_cloud
+
+        result = move_point_cloud(
+            point_cloud_path=args.point_cloud,
+            selection_path=args.selection,
+            output_path=args.output,
+            up_axis={"x": 0, "y": 1, "z": 2}[args.up_axis],
+        )
+        print(f"target centroid: {result.target_centroid.tolist()}")
+        print(f"reference centroid: {result.reference_centroid.tolist()}")
+        print(f"destination centroid: {result.destination_centroid.tolist()}")
+        print(f"translation: {result.translation.tolist()}")
+        print(Path(args.output).expanduser().resolve())
     else:
         call = [
             "--model", str(Path(args.model).resolve()),
