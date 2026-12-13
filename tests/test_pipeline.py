@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 from PIL import Image
@@ -12,7 +13,7 @@ from gs_pipeline.semantic_select import select_from_text_embeddings, target_vs_c
 from gs_pipeline.semantic_vae import ClipVAE, load_cached_embeddings, load_vae, train_vae
 from gs_pipeline.semantic_loss import embedding_distillation_loss
 from gs_pipeline.semantic_move import ObjectSelection, move_point_cloud, move_selected_gaussians, relation_translation, weighted_centroid
-from gs_pipeline.semantic_train import uniform_sample_views
+from gs_pipeline.semantic_train import sample_training_views, uniform_sample_views
 
 
 def test_rotation_to_quaternion_identity():
@@ -142,6 +143,23 @@ def test_uniform_view_sample_is_distinct_and_reproducible():
     second = uniform_sample_views(views, 50, seed=7)
     assert first == second
     assert len(first) == len(set(first)) == 50
+
+
+def test_semantic_training_excludes_cached_held_out_views(tmp_path: Path):
+    records = tmp_path / "records"
+    latents = tmp_path / "latents"
+    records.mkdir()
+    latents.mkdir()
+    for name in ("train", "held_out"):
+        (records / f"{name}.npz").touch()
+        (latents / f"{name}.npy").touch()
+    train = SimpleNamespace(image_name="train")
+    held_out = SimpleNamespace(image_name="held_out")
+    scene = SimpleNamespace(
+        getTrainCameras=lambda: [train, held_out, SimpleNamespace(image_name="uncached")],
+        getTestCameras=lambda: [SimpleNamespace(image_name="held_out")],
+    )
+    assert sample_training_views(scene, tmp_path, latents, count=1, seed=0) == [train]
 
 
 def test_parse_constrained_movement_instruction():

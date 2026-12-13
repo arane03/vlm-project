@@ -30,6 +30,20 @@ def uniform_sample_views(views: Sequence[T], count: int, seed: int) -> list[T]:
     return random.Random(seed).sample(list(views), count)
 
 
+def sample_training_views(
+    scene: Any, cache_path: Path, latent_root: Path, count: int, seed: int
+) -> list[Any]:
+    """Sample training cameras with both masks and latent targets."""
+    test_names = {camera.image_name for camera in scene.getTestCameras()}
+    eligible = [
+        camera for camera in scene.getTrainCameras()
+        if camera.image_name not in test_names
+        and (cache_path / "records" / f"{camera.image_name}.npz").is_file()
+        and (latent_root / f"{camera.image_name}.npy").is_file()
+    ]
+    return uniform_sample_views(eligible, count, seed)
+
+
 @dataclass(frozen=True)
 class SemanticTrainingConfig:
     model: str
@@ -200,13 +214,7 @@ def train_semantics(args: argparse.Namespace) -> Path:
     gaussians = GaussianModel(scene_args.sh_degree)
     scene = Scene(scene_args, gaussians, load_iteration=iteration, shuffle=False)
     freeze_gaussians(gaussians)
-    cameras = scene.getTrainCameras()
-    eligible = [
-        camera for camera in cameras
-        if (cache_path / "records" / f"{camera.image_name}.npz").is_file()
-        and (latent_root / f"{camera.image_name}.npy").is_file()
-    ]
-    sampled = uniform_sample_views(eligible, args.views, args.view_seed)
+    sampled = sample_training_views(scene, cache_path, latent_root, args.views, args.view_seed)
 
     # Fail before optimization if any sampled view lacks a target.
     for camera in sampled:
