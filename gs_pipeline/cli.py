@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .clip_similarity import DEFAULT_CLIP_MODEL, clip_similarity_percent
 from .prepare import prepare_dataset
 from .semantic_prepare import prepare_semantics
 from .semantic_vae import train_vae
@@ -50,6 +51,13 @@ def main(argv: list[str] | None = None) -> None:
     view.add_argument("--iteration", type=int, default=-1)
     view.add_argument("--white-background", action="store_true")
     view.add_argument("--antialiasing", action="store_true")
+    clip_eval = commands.add_parser(
+        "clip-similarity", help="score a prompt and image with CLIP cosine similarity"
+    )
+    clip_eval.add_argument("--prompt", required=True)
+    clip_eval.add_argument("--image", required=True)
+    clip_eval.add_argument("--clip-model", default=DEFAULT_CLIP_MODEL)
+    clip_eval.add_argument("--device", default="cpu")
     semantic = commands.add_parser(
         "semantic-prepare",
         help="freeze a trained snapshot and cache SAM masks plus CLIP embeddings",
@@ -149,6 +157,14 @@ def main(argv: list[str] | None = None) -> None:
         env = os.environ.copy()
         env["PYTHONPATH"] = str(GRAPHDECO) + os.pathsep + str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
         subprocess.run([sys.executable, "-m", "gs_pipeline.render_view", *call], check=True, env=env)
+    elif args.command == "clip-similarity":
+        try:
+            score = clip_similarity_percent(
+                args.prompt, args.image, clip_model=args.clip_model, device_name=args.device
+            )
+        except (OSError, ValueError) as exc:
+            clip_eval.error(str(exc))
+        print(f"{score:.2f}%")
     elif args.command == "semantic-prepare":
         result = prepare_semantics(
             model_path=args.model,

@@ -55,6 +55,17 @@ The `novel-view.json` is a `json` file similar to the `cameras.json` file, excep
 While GraphDECO can handle any pose convention, the ScanNet pose data uses the `camera_to_world` convention. A good benchmark is to reuse the information from a particular test image to check performance.
 
 
+### Evaluate a prompt against an image
+
+```bash
+uv run gs-pipeline clip-similarity --prompt "a chair next to a table" --image /path/to/render.png
+```
+
+The command prints the cosine similarity of the CLIP text and image embeddings
+multiplied by 100. Scores range from `-100%` to `100%`, and higher values mean
+greater alignment. The default model is `openai/clip-vit-base-patch32` and
+the default device is CPU. The first run downloads the model if it is uncached.
+
 ## 4. Prepare semantic distillation targets
 
 After RGB training, cache SAM2 masks and normalized CLIP embeddings for the
