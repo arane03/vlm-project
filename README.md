@@ -74,12 +74,12 @@ geometry snapshot and never invokes the RGB optimizer:
 
 ```bash
 gs-pipeline semantic-prepare \
-  --model /models/scene \
-  --data /data/scene/graphdeco \
-  --output /data/scene/semantic-cache \
-  --iteration 30000 \
-  --views 50 \
-  --view-seed 0
+  --model models/scene \
+  --data dataset/scene/prepared \
+  --output dataset/scene/semantic-cache \
+  --iteration ITERATION \
+  --views k \
+  --view-seed seed
 ```
 
 Model weights are downloaded through Hugging Face on the first run. The command
@@ -96,10 +96,10 @@ a small VAE:
 
 ```bash
 gs-pipeline semantic-train-vae \
-  --cache /data/scene/semantic-cache \
-  --output /data/scene/semantic-vae \
+  --cache dataset/scene/semantic-cache \
+  --output models/scene/semantic-vae \
   --latent-dim 3 \
-  --epochs 50
+  --epochs NUM_EPOCHS
 ```
 
 The current objective is intentionally reconstruction MSE only; it does not add
@@ -120,11 +120,11 @@ uniform sample of 50 distinct training views:
 
 ```bash
 gs-pipeline semantic-train \
-  --model /models/scene \
-  --data /data/scene/graphdeco \
-  --cache /data/scene/semantic-cache \
-  --vae /data/scene/semantic-vae/clip_vae.pt \
-  --output /models/scene-semantics \
+  --model models/scene/model_folder \
+  --data dataset/scene/graphdeco \
+  --cache dataset/scene/semantic-cache \
+  --vae dataset/scene/semantic-vae/clip_vae.pt \
+  --output models/scene/scene-semantics \
   --iteration 30000 \
   --views 50 \
   --view-seed 0 \
